@@ -2,6 +2,8 @@
 
 Se houver 2 ou mais pessoas no banco, a avaliacao deixa uma pessoa de fora por vez,
 que e o jeito honesto de saber como o modelo vai se sair com alguem novo.
+Com uma pessoa so, a avaliacao separa blocos de amostras seguidas (e nao frames
+soltos), para nao testar com frames quase iguais aos do treino.
 """
 from collections import Counter
 
@@ -10,9 +12,12 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, classification_report
-from sklearn.model_selection import LeaveOneGroupOut, train_test_split
+from sklearn.model_selection import GroupShuffleSplit, LeaveOneGroupOut
+
+from comum import enriquecer
 
 rng = np.random.default_rng(0)
+TAM_BLOCO = 25  # amostras seguidas que ficam juntas na avaliacao de uma pessoa so
 
 
 def criar_modelo():
@@ -33,6 +38,11 @@ def augmentar(X, y, copias=2):
         saidas.append(novo.reshape(len(pts), -1))
         ys.append(y)
     return np.vstack(saidas), np.concatenate(ys)
+
+
+def treinar_e_prever(Xtr, ytr, Xte):
+    Xa, ya = augmentar(Xtr, ytr)
+    return criar_modelo().fit(enriquecer(Xa), ya).predict(enriquecer(Xte))
 
 
 def avaliar(real, previsto):
@@ -59,19 +69,21 @@ def main():
     if len(set(grupos)) >= 2:
         previsto = np.empty_like(y)
         for tr, te in LeaveOneGroupOut().split(X, y, grupos):
-            Xa, ya = augmentar(X[tr], y[tr])
-            previsto[te] = criar_modelo().fit(Xa, ya).predict(X[te])
+            previsto[te] = treinar_e_prever(X[tr], y[tr], X[te])
         print("\nValidacao deixando uma pessoa de fora por vez:")
         avaliar(y, previsto)
     else:
-        print("\nAviso: so ha uma pessoa no banco. A avaliacao abaixo e otimista,")
-        print("porque treino e teste vem da mesma pessoa.")
-        Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, stratify=y, random_state=0)
-        Xa, ya = augmentar(Xtr, ytr)
-        avaliar(yte, criar_modelo().fit(Xa, ya).predict(Xte))
+        print("\nAviso: so ha uma pessoa no banco. A avaliacao separa blocos de",
+              TAM_BLOCO, "amostras seguidas,")
+        print("o que e mais honesto que um sorteio simples, mas ainda otimista:")
+        print("outra pessoa, outra luz ou outro dia vao dar resultado pior.")
+        pos = df.groupby("letra").cumcount()
+        blocos = (df["letra"] + "_" + (pos // TAM_BLOCO).astype(str)).values
+        tr, te = next(GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=0).split(X, y, blocos))
+        avaliar(y[te], treinar_e_prever(X[tr], y[tr], X[te]))
 
     Xa, ya = augmentar(X, y)
-    modelo = criar_modelo().fit(Xa, ya)
+    modelo = criar_modelo().fit(enriquecer(Xa), ya)
     joblib.dump(modelo, "modelo.joblib")
     print("\nModelo salvo em modelo.joblib")
 

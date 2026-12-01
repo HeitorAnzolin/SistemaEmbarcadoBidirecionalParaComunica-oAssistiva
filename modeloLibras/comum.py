@@ -1,4 +1,5 @@
 import os
+from itertools import combinations
 import time
 import urllib.request
 
@@ -7,7 +8,7 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
-# Letras estaticas do alfabeto de Libras.
+# Letras estaticas do alfabeto de Libras. Ajuste conforme o alfabeto de referencia de voces.
 LETRAS = list("ABCDEFGIKLMNOPQRSTUVWY")
 
 MODELO_URL = (
@@ -94,3 +95,18 @@ def extrair_features(pontos, lado):
     if lado == "Left":
         pts[:, 0] *= -1
     return pts.flatten()
+
+
+PARES = list(combinations(range(21), 2))
+
+
+def enriquecer(X):
+    """Acrescenta as distancias entre todos os pares de pontos (210 valores).
+
+    Recebe a matriz (n, 63) de extrair_features e devolve (n, 273). As distancias
+    mostram bem contatos como 'polegar encosta no indicador', que as coordenadas
+    soltas representam mal. Treino e reconhecimento precisam usar a mesma funcao.
+    """
+    pts = np.asarray(X, dtype=np.float32).reshape(-1, 21, 3)
+    dist = np.stack([np.linalg.norm(pts[:, a] - pts[:, b], axis=1) for a, b in PARES], axis=1)
+    return np.hstack([np.asarray(X, dtype=np.float32), dist])
